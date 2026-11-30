@@ -1,0 +1,14 @@
+{
+  "name": "thema",
+  "owner": {
+    "name": "zqvo04"
+  },
+  "plugins": [
+    {
+      "name": "pixel-buddy",
+      "source": "./",
+      "description": "Minimal pixel mascot in the window margin showing work state and subagents"
+    }
+  ],
+  "description": "Claude Code desktop mods by zqvo04"
+}

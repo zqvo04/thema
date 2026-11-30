@@ -1,0 +1,10 @@
+{
+  "name": "pixel-buddy",
+  "version": "0.1.0",
+  "description": "Minimal pixel mascot in the window margin showing work state and subagents",
+  "types": "./types/index.d.ts",
+  "license": "MIT",
+  "author": {
+    "name": "zqvo04"
+  }
+}
