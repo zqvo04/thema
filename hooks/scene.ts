@@ -1,5 +1,7 @@
 import type { Mood, Sub } from '../types'
 
+export const EXIT_MS = 300
+
 // Sprite grid: 12 x 9 cells. Body x1..10 y0..5, arms x0/x11, legs y6..7.
 const r = (x: number, y: number, w: number, h: number, c: string) =>
   `<rect x="${x}" y="${y}" width="${w}" height="${h}" class="${c}"/>`
@@ -41,11 +43,11 @@ function extra(m: Mood): string {
   }
 }
 
-export function sprite(m: Mood, x: number, y: number, s: number): string {
+export function sprite(m: Mood, x: number, y: number, s: number, anim = ''): string {
   const legs = r(2, 6, 1, 2, 'b') + r(4, 6, 1, 2, 'b') + r(7, 6, 1, 2, 'b') + r(9, 6, 1, 2, 'b')
   const arms = `<g class="al">${r(0, 2, 1, 2, 'b')}</g><g class="ar">${r(11, 2, 1, 2, 'b')}</g>`
   return `<g transform="translate(${x},${y}) scale(${s})" class="m-${m}">` +
-    `<g class="body">${legs}${r(1, 0, 10, 6, 'b')}${arms}${face(m)}</g>${extra(m)}</g>`
+    `<g${anim}><g class="body">${legs}${r(1, 0, 10, 6, 'b')}${arms}${face(m)}</g>${extra(m)}</g></g>`
 }
 
 const CSS = `
@@ -53,6 +55,10 @@ const CSS = `
 .fx,.ink{fill:#a8a29e}.bub{fill:#3f3a36}.kb{fill:#44403c}.kt{fill:#78716c}.kk{fill:#a8a29e}.n{fill:#a8a29e;font:600 22px monospace}
 @media (prefers-color-scheme: light){.ex{fill:#C81E1E}.fx,.ink{fill:#78716c}.bub{fill:#e7e5e4}.kb{fill:#d6d3d1}.kt{fill:#f5f5f4}.kk{fill:#78716c}.n{fill:#78716c}}
 @media (max-width: 1799px){.c{display:none}}
+@keyframes pop{0%{transform:translateY(-4px);opacity:0}100%{transform:none;opacity:1}}
+@keyframes poof{0%{transform:none;opacity:1}100%{transform:scale(.4);opacity:0}}
+.in{animation:pop .3s steps(3,end) both}
+.out{animation:poof .3s steps(3,end) both;transform-box:fill-box;transform-origin:center}
 @keyframes bob{0%{transform:translateY(0)}50%{transform:translateY(1px)}}
 @keyframes open{0%{opacity:1}86%{opacity:0}90%{opacity:1}93%{opacity:0}97%{opacity:1}}
 @keyframes shut{0%{opacity:0}86%{opacity:1}90%{opacity:0}93%{opacity:1}97%{opacity:0}}
@@ -79,10 +85,17 @@ const CSS = `
 export const MAX_MINIS = 3
 
 // Bottom-right margin beside the prompt box, right of the chat column (placed from a 1920px window).
-export function scene(main: Mood, subs: readonly Sub[]): string {
+// A redraw mid-animation resumes it where it stands (negative delay) instead of replaying it.
+function life(a: Sub, now: number): string {
+  const [cls, since] = a.bye !== undefined ? ['out', a.bye] : ['in', a.born]
+  const t = now - since
+  return t < EXIT_MS ? ` class="${cls}" style="animation-delay:-${Math.max(0, t)}ms"` : ''
+}
+
+export function scene(main: Mood, subs: readonly Sub[], now = 0): string {
   const shown = subs.slice(0, MAX_MINIS)
   const rest = subs.length - shown.length
-  const minis = shown.map((a, i) => sprite(a.mood, 1092 + i * 85, 762, 5)).join('')
+  const minis = shown.map((a, i) => sprite(a.mood, 1092 + i * 85, 762, 5, life(a, now))).join('')
   const more = rest > 0 ? `<text x="1340" y="800" class="n">+${rest}</text>` : ''
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 900" preserveAspectRatio="xMaxYMax meet" shape-rendering="crispEdges">` +
     `<style>${CSS}</style><g class="c">${sprite(main, 1160, 658, 8)}${minis}${more}</g></svg>`

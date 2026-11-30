@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Mood, Sub } from '../types'
-import { scene } from './scene'
+import { EXIT_MS, scene } from './scene'
 
 const main = atom({ plugin: 'pixel-buddy', key: 'main' } as const, 'idle' as Mood)
 const subs = atom({ plugin: 'pixel-buddy', key: 'subs' } as const, [] as Sub[])
@@ -15,15 +15,19 @@ async function set($: EngineInterface, agentId: string | undefined, mood: Mood) 
   if (last.get(key) === mood) return
   last.set(key, mood)
   if (agentId === undefined) return update($, main, () => mood)
+  const now = await $.clock.now()
   return update($, subs, list =>
     list.some(a => a.id === agentId)
-      ? list.map(a => (a.id === agentId ? { id: agentId, mood } : a))
-      : [...list, { id: agentId, mood }])
+      ? list.map(a => (a.id === agentId ? { ...a, mood } : a))
+      : [...list, { id: agentId, mood, born: now }])
 }
 
+// Plays the exit, then removes the mini once it has run (turn.complete and agent.report both call this).
 async function drop($: EngineInterface, agentId: string) {
-  last.delete(agentId)
-  return update($, subs, list => list.filter(a => a.id !== agentId))
+  if (!last.delete(agentId)) return
+  const now = await $.clock.now()
+  await update($, subs, list => list.map(a => (a.id === agentId ? { ...a, bye: now } : a)))
+  $.clock.after(EXIT_MS, () => void update($, subs, list => list.filter(a => a.id !== agentId)))
 }
 
 export const register: Register = on => {
@@ -72,7 +76,7 @@ export const register: Register = on => {
   on('ui.render', { component: 'Backdrop' }, async ($, e, next) => {
     if (e.surface !== 'desktop' || e.props.plugin !== 'pixel-buddy') return next(e)
     const { Svg } = $.ui.resolve(e)
-    const svg = scene(await read($, main), await read($, subs))
+    const svg = scene(await read($, main), await read($, subs), await $.clock.now())
     return <Svg source={svg} alt="Pixel mascot showing Claude's work state" />
   })
 }
