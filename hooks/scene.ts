@@ -23,7 +23,7 @@ function face(m: Mood): string {
     case 'write': // eyes down, pursed mouth
       return r(3, 3, 1, 1, 'k') + r(8, 3, 1, 1, 'k') + r(6, 4, 1, 1, 'k')
     case 'ask': // wide eyes, open mouth
-      return f('big', r(2, 1, 3, 3, 'k') + r(7, 1, 3, 3, 'k')) + f('small', r(3, 1, 1, 1, 'k') + r(8, 1, 1, 1, 'k'), true) + r(5, 4, 2, 1, 'k')
+      return f('big', r(3, 1, 2, 2, 'k') + r(7, 1, 2, 2, 'k')) + f('small', r(3, 1, 1, 1, 'k') + r(8, 1, 1, 1, 'k'), true) + r(5, 4, 2, 1, 'k')
   }
 }
 
