@@ -16,6 +16,7 @@ let lastMain: Mood | undefined
 let exitTimer: Timer | undefined
 let holdTimer: Timer | undefined
 let want: Mini['mood'] = 'write'
+let activity = 0 // bumped on every subagent event: proof one is running, newer than any list read
 
 async function setMain($: EngineInterface, mood: Mood) {
   if (lastMain === mood) return
@@ -30,6 +31,7 @@ async function anyRunning($: EngineInterface, ending?: string) {
 }
 
 async function sync($: EngineInterface, opts: { starting?: boolean; ending?: string } = {}) {
+  if (opts.starting === true) activity++
   if (opts.starting === true || (await anyRunning($, opts.ending))) {
     exitTimer?.cancel()
     exitTimer = undefined
@@ -45,19 +47,28 @@ async function sync($: EngineInterface, opts: { starting?: boolean; ending?: str
 
 async function leave($: EngineInterface) {
   exitTimer = undefined
+  const seen = activity
   if (await anyRunning($)) return
   const cur = await read($, mini)
-  if (cur === null || cur.bye !== undefined) return
-  holdTimer?.cancel()
   const now = await $.clock.now()
+  // a subagent that started while the list was read may not be on it yet
+  if (cur === null || cur.bye !== undefined || activity !== seen) return
+  holdTimer?.cancel()
   await update($, mini, m => (m === null ? m : { ...m, bye: now }))
   $.clock.after(EXIT_MS, () => void update($, mini, m => (m?.bye !== undefined ? null : m)))
 }
 
-async function setMini($: EngineInterface, mood: Mini['mood']) {
+async function setMini($: EngineInterface, mood: Mini['mood']): Promise<void> {
   want = mood
+  activity++
   const cur = await read($, mini)
-  if (cur === null || cur.bye !== undefined || cur.mood === mood) return
+  if (cur === null || cur.bye !== undefined) {
+    // a subagent is plainly running, so a missing or leaving mini comes back
+    await sync($, { starting: true })
+    if (mood !== 'write') await setMini($, mood)
+    return
+  }
+  if (cur.mood === mood) return
   const now = await $.clock.now()
   holdTimer?.cancel()
   const wait = cur.since + HOLD_MS - now
