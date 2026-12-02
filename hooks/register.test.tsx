@@ -27,7 +27,7 @@ async function svg($: Parameters<TestBody>[0]) {
   await ui.unmount()
   return String(node?.props.source)
 }
-const minis = (s: string) => s.match(/scale\(5\)/g)?.length ?? 0
+const minis = (s: string) => s.match(/scale\(5\)" class="m-/g)?.length ?? 0
 
 test('main mood follows the turn', async ($, on) => {
   world(on)

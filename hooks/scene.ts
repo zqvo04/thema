@@ -1,6 +1,6 @@
 import type { Mini, Mood } from '../types'
 
-export const EXIT_MS = 300
+export const EXIT_MS = 400
 
 // Sprite grid: 12 x 9 cells. Body x1..10 y0..5, arms x0/x11, legs y6..7.
 const r = (x: number, y: number, w: number, h: number, c: string) =>
@@ -55,10 +55,17 @@ const CSS = `
 .fx,.ink{fill:#a8a29e}.bub{fill:#3f3a36}.kb{fill:#44403c}.kt{fill:#78716c}.kk{fill:#a8a29e}
 @media (prefers-color-scheme: light){.ex{fill:#C81E1E}.fx,.ink{fill:#78716c}.bub{fill:#e7e5e4}.kb{fill:#d6d3d1}.kt{fill:#f5f5f4}.kk{fill:#78716c}}
 @media (max-width: 1799px){.c{display:none}}
-@keyframes pop{0%{transform:translateY(-4px);opacity:0}100%{transform:none;opacity:1}}
-@keyframes poof{0%{transform:none;opacity:1}100%{transform:scale(.4);opacity:0}}
-.in{animation:pop .3s steps(3,end) both}
-.out{animation:poof .3s steps(3,end) both;transform-box:fill-box;transform-origin:center}
+@keyframes emerge{0%{transform:translate(0,-18px) scale(.4)}25%{transform:translate(0,-8px) scale(.7)}50%{transform:translate(0,1px)}75%,100%{transform:none}}
+@keyframes retract{0%{transform:none}25%{transform:translate(0,1px)}50%{transform:translate(0,-8px) scale(.7)}75%,100%{transform:translate(0,-18px) scale(.4);opacity:0}}
+@keyframes squash{0%{transform:translateY(1px)}25%{transform:none}}
+@keyframes gulp{0%{transform:none}75%{transform:translateY(1px)}100%{transform:none}}
+@keyframes near{0%{opacity:0}25%{opacity:1}50%{opacity:0}}
+@keyframes far{0%{opacity:0}50%{opacity:1}75%{opacity:0}}
+.in{animation:emerge .4s steps(1,end) both;transform-origin:6px 4px}
+.out{animation:retract .4s steps(1,end) both;transform-origin:6px 4px}
+.squash{animation:squash .4s steps(1,end) both}.gulp{animation:gulp .4s steps(1,end) both}
+.in-near{animation:near .4s steps(1,end) both}.in-far{animation:far .4s steps(1,end) both}
+.out-near{animation:far .4s steps(1,end) both}.out-far{animation:near .4s steps(1,end) both}
 @keyframes bob{0%{transform:translateY(0)}50%{transform:translateY(1px)}}
 @keyframes open{0%{opacity:1}86%{opacity:0}90%{opacity:1}93%{opacity:0}97%{opacity:1}}
 @keyframes shut{0%{opacity:0}86%{opacity:1}90%{opacity:0}93%{opacity:1}97%{opacity:0}}
@@ -83,16 +90,29 @@ const CSS = `
 `
 
 // Bottom-right margin beside the prompt box, right of the chat column (placed from a 1920px window).
-// A redraw mid-animation resumes it where it stands (negative delay) instead of replaying it.
-function life(m: Mini, now: number): string {
-  const [cls, since] = m.bye !== undefined ? ['out', m.bye] : ['in', m.born]
+// Entry or exit in progress, and how far in. A redraw mid-animation resumes it there
+// (negative delay) instead of replaying it.
+function phase(m: Mini, now: number): { k: 'in' | 'out'; d: number } | undefined {
+  const [k, since] = m.bye !== undefined ? ['out', m.bye] as const : ['in', m.born] as const
   const t = now - since
-  return t < EXIT_MS ? ` class="${cls}" style="animation-delay:-${Math.max(0, t)}ms"` : ''
+  return t < EXIT_MS ? { k, d: Math.max(0, t) } : undefined
+}
+const play = (cls: string, d: number, hidden = false) =>
+  ` class="${cls}" style="animation-delay:-${d}ms"${hidden ? ' opacity="0"' : ''}`
+
+// Pixel bits flung from the main's feet, in mini cells (the main's bottom edge is y -8).
+function sparks(p: { k: string; d: number }): string {
+  return `<g transform="translate(1178,762) scale(5)">` +
+    `<g${play(`${p.k}-near`, p.d, true)}>${r(1, -8, 1, 1, 'b')}${r(10, -8, 1, 1, 'b')}</g>` +
+    `<g${play(`${p.k}-far`, p.d, true)}>${r(-1, -6, 1, 1, 'b')}${r(12, -6, 1, 1, 'b')}</g></g>`
 }
 
 // The mini sits centred under the main character (main: x 1160..1256, y 658..730).
 export function scene(main: Mood, mini: Mini | null, now = 0): string {
-  const sub = mini === null ? '' : sprite(mini.mood, 1178, 762, 5, life(mini, now))
+  const p = mini === null ? undefined : phase(mini, now)
+  const sub = mini === null ? '' : sprite(mini.mood, 1178, 762, 5, p ? play(p.k, p.d) : '')
+  const bounce = p ? play(p.k === 'in' ? 'squash' : 'gulp', p.d) : ''
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 900" preserveAspectRatio="xMaxYMax meet" shape-rendering="crispEdges">` +
-    `<style>${CSS}</style><g class="c">${sprite(main, 1160, 658, 8)}${sub}</g></svg>`
+    // the mini is drawn first so it slides out from behind the main's body
+    `<style>${CSS}</style><g class="c">${sub}${p ? sparks(p) : ''}${sprite(main, 1160, 658, 8, bounce)}</g></svg>`
 }
