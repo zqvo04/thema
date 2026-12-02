@@ -1,82 +1,135 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, Register, Timer } from 'claude-code'
 
-import type { Mood, Sub } from '../types'
+import type { Mini, Mood } from '../types'
 import { EXIT_MS, scene } from './scene'
 
 const main = atom({ plugin: 'pixel-buddy', key: 'main' } as const, 'idle' as Mood)
-const subs = atom({ plugin: 'pixel-buddy', key: 'subs' } as const, [] as Sub[])
+const mini = atom({ plugin: 'pixel-buddy', key: 'mini' } as const, null as Mini | null)
 
-// Last mood written per loop ('' = main): skips state writes, and so redraws, while the mood holds.
-const last = new Map<string, Mood>()
+const EXIT_GRACE_MS = 800 // back-to-back subagents keep the mini instead of poof-and-pop
+const HOLD_MS = 600 // a mood shows at least this long before the next one
+const LIVE = new Set(['pending', 'running', 'waiting'])
 
-async function set($: EngineInterface, agentId: string | undefined, mood: Mood) {
-  const key = agentId ?? ''
-  if (last.get(key) === mood) return
-  last.set(key, mood)
-  if (agentId === undefined) return update($, main, () => mood)
-  const now = await $.clock.now()
-  return update($, subs, list =>
-    list.some(a => a.id === agentId)
-      ? list.map(a => (a.id === agentId ? { ...a, mood } : a))
-      : [...list, { id: agentId, mood, born: now }])
+// Module state starts over on a reload; every timer here only ever re-checks the engine.
+let lastMain: Mood | undefined
+let exitTimer: Timer | undefined
+let holdTimer: Timer | undefined
+let want: Mini['mood'] = 'write'
+
+async function setMain($: EngineInterface, mood: Mood) {
+  if (lastMain === mood) return
+  lastMain = mood
+  await update($, main, () => mood)
 }
 
-// Plays the exit, then removes the mini once it has run (turn.complete and agent.report both call this).
-async function drop($: EngineInterface, agentId: string) {
-  if (!last.delete(agentId)) return
+// Whether a subagent runs, by the engine's own list rather than events this plugin may have missed.
+async function anyRunning($: EngineInterface, ending?: string) {
+  const list = await $.agent.list()
+  return list.some(a => a.kind === 'local_agent' && a.id !== ending && LIVE.has(a.status))
+}
+
+async function sync($: EngineInterface, opts: { starting?: boolean; ending?: string } = {}) {
+  if (opts.starting === true || (await anyRunning($, opts.ending))) {
+    exitTimer?.cancel()
+    exitTimer = undefined
+    const cur = await read($, mini)
+    if (cur !== null && cur.bye === undefined) return
+    const now = await $.clock.now()
+    want = 'write'
+    await update($, mini, () => ({ mood: 'write', born: now, since: now }))
+    return
+  }
+  exitTimer ??= $.clock.after(EXIT_GRACE_MS, () => void leave($))
+}
+
+async function leave($: EngineInterface) {
+  exitTimer = undefined
+  if (await anyRunning($)) return
+  const cur = await read($, mini)
+  if (cur === null || cur.bye !== undefined) return
+  holdTimer?.cancel()
   const now = await $.clock.now()
-  await update($, subs, list => list.map(a => (a.id === agentId ? { ...a, bye: now } : a)))
-  $.clock.after(EXIT_MS, () => void update($, subs, list => list.filter(a => a.id !== agentId)))
+  await update($, mini, m => (m === null ? m : { ...m, bye: now }))
+  $.clock.after(EXIT_MS, () => void update($, mini, m => (m?.bye !== undefined ? null : m)))
+}
+
+async function setMini($: EngineInterface, mood: Mini['mood']) {
+  want = mood
+  const cur = await read($, mini)
+  if (cur === null || cur.bye !== undefined || cur.mood === mood) return
+  const now = await $.clock.now()
+  holdTimer?.cancel()
+  const wait = cur.since + HOLD_MS - now
+  if (wait > 0) {
+    holdTimer = $.clock.after(wait, () => void setMini($, want))
+    return
+  }
+  holdTimer = undefined
+  await update($, mini, m => (m === null ? m : { ...m, mood, since: now }))
 }
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.theme.set({ backdrop: { scene: 'pixel-buddy' } })
+    await sync($) // clears a mini a reload or resume left behind
     return next(e)
   })
 
   on('turn.start', async ($, e, next) => {
-    await set($, e.agentId, 'think')
+    if (e.agentId === undefined) await setMain($, 'think')
+    else {
+      await sync($, { starting: true })
+      await setMini($, 'write')
+    }
     return next(e)
   })
 
   on('turn.step', async function* ($, e, next) {
-    await set($, e.agentId, 'think')
+    if (e.agentId !== undefined) {
+      await setMini($, 'write') // a new step means any approval was answered
+      return yield* next(e)
+    }
+    await setMain($, 'think')
     const it = next(e)[Symbol.asyncIterator]()
     for (let r = await it.next(); ; r = await it.next()) {
       if (r.done) {
-        await set($, e.agentId, 'think') // between steps a tool runs
+        await setMain($, 'think') // between steps a tool runs
         return r.value
       }
       const k = r.value.kind
-      if (k === 'text' || k === 'tool' || k === 'input') await set($, e.agentId, 'write')
-      else if (k === 'thinking') await set($, e.agentId, 'think')
+      if (k === 'text' || k === 'tool' || k === 'input') await setMain($, 'write')
+      else if (k === 'thinking') await setMain($, 'think')
       yield r.value
     }
   })
 
   on('tool.check', async ($, e, next) => {
     const verdict = await next(e)
-    if (verdict.decision === 'ask') await set($, e.agentId, 'ask')
+    if (verdict.decision === 'ask') {
+      if (e.agentId === undefined) await setMain($, 'ask')
+      else await setMini($, 'ask')
+    }
     return verdict
   }).catch(($, e, next) => (next.called ? undefined : next(e))) // never change a verdict
 
   on('turn.complete', async ($, e, next) => {
-    if (e.agentId === undefined) await set($, undefined, 'idle')
-    else await drop($, e.agentId) // a subagent's run is one turn
+    if (e.agentId === undefined) {
+      await setMain($, 'idle')
+      await sync($)
+    } else await sync($, { ending: e.agentId })
     return next(e)
   })
 
   on('agent.report', async ($, e, next) => {
-    await drop($, e.agentId)
+    await sync($, { ending: e.agentId })
     return next(e)
   }).catch(($, e, next) => (next.called ? undefined : next(e)))
 
   on('ui.render', { component: 'Backdrop' }, async ($, e, next) => {
     if (e.surface !== 'desktop' || e.props.plugin !== 'pixel-buddy') return next(e)
     const { Svg } = $.ui.resolve(e)
-    const svg = scene(await read($, main), await read($, subs), await $.clock.now())
+    const svg = scene(await read($, main), await read($, mini), await $.clock.now())
     return <Svg source={svg} alt="Pixel mascot showing Claude's work state" />
   })
 }
